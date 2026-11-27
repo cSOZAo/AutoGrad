@@ -6,6 +6,7 @@ and shell inputs.
 
 | Document | Contents |
 | --- | --- |
+| [Auto Design implementation plan](AUTO_DESIGN_PLAN.md) | One-click gradient selection, field and winding requirements, decision algorithm, milestones and progress. |
 | [B0_FRAME.md](B0_FRAME.md) | Physical XYZ, signed components, polarity and older designs. |
 | [OUTPUT_LAYOUT.md](OUTPUT_LAYOUT.md) | GUI-dependent output names, saved language and historical compatibility. |
 | [VALIDATION.md](VALIDATION.md) | Automated verification, engineering findings and limitations. |
