@@ -47,15 +47,10 @@ def field_at_points(path, coords):
     return field
 
 
-def evaluate_final_conductor(cfg, wire_stl, with_leads_stl, output_dir, *, electrical_lock=None):
-    """Persist field plots and electrical metrics for the real final conductor."""
-    from pyCoilGen.sub_functions.evaluate_field_errors import optimal_layout_current
-    from .final_electrical import evaluate_final_electrical
-
-    validate_design_state(wire_stl, cfg)
-    data = load_field_data(wire_field_data_path(wire_stl))
+def load_final_current_path(with_leads_stl, *, wire_stl=None):
+    """Read the terminal-to-terminal path bound to a specific final STL."""
     with np.load(current_path_path(with_leads_stl), allow_pickle=False) as saved:
-        if (str(saved['source_sha256'].item()) != _digest(wire_stl)
+        if ((wire_stl is not None and str(saved['source_sha256'].item()) != _digest(wire_stl))
                 or str(saved['with_leads_sha256'].item()) != _digest(with_leads_stl)):
             raise ValueError('The saved current path does not match its conductor STL files.')
         if (str(saved['units'].item()) != 'm'
@@ -63,12 +58,21 @@ def evaluate_final_conductor(cfg, wire_stl, with_leads_stl, output_dir, *, elect
                 or str(saved['orientation'].item()) != 'original_coil_current'
                 or bool(saved['supply_return_included'].item())):
             raise ValueError('Unsupported final current-path coordinates or orientation.')
-        if (str(saved['b0_direction'].item()) != cfg.b0_direction
-                or str(saved['gradient_axis'].item()) != cfg.gradient_axis
-                or data.b0_direction != cfg.b0_direction
-                or data.gradient_axis != cfg.gradient_axis):
-            raise ValueError('Final conductor and target have different B0 or gradient axes.')
-        path = np.asarray(saved['path'], dtype=float)
+        return (np.asarray(saved['path'], dtype=float), str(saved['gradient_axis'].item()),
+                str(saved['b0_direction'].item()))
+
+
+def evaluate_final_conductor(cfg, wire_stl, with_leads_stl, output_dir, *, electrical_lock=None):
+    """Persist field plots and electrical metrics for the real final conductor."""
+    from pyCoilGen.sub_functions.evaluate_field_errors import optimal_layout_current
+    from .final_electrical import evaluate_final_electrical
+
+    validate_design_state(wire_stl, cfg)
+    data = load_field_data(wire_field_data_path(wire_stl))
+    path, axis, b0 = load_final_current_path(with_leads_stl, wire_stl=wire_stl)
+    if (axis != cfg.gradient_axis or b0 != cfg.b0_direction
+            or data.gradient_axis != axis or data.b0_direction != b0):
+        raise ValueError('Final conductor and target have different B0 or gradient axes.')
     from .overlap import wire_contact_pairs
     i, j, distances, _ = wire_contact_pairs(path, cfg.wire.conductor_width, closed=False)
     if len(i):

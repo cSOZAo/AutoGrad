@@ -2,7 +2,17 @@
 
 **Auto Design** is AutoGrad's one-click gradient designer. The user specifies the physical geometry and an allowable field error. AutoGrad selects the winding parameters, routes the conductor, verifies its field and winding clearances, and produces a mold or concentric assembly. The recommendation is the strongest verified gradient per ampere among the candidates evaluated, with a preference for easier winding when efficiencies are close.
 
-**Status as of 2026-11-27.** Planning and a read-only feasibility study are complete. Implementation starts with milestone 1, scoring the final field of an existing conductor. The budgets and ranking defaults below are proposals to calibrate against benchmarks. The milestone checklist at the end records implementation progress.
+**Status as of 2026-11-27.** Milestone 1 is implemented on the Auto Design fork. The next milestone is the shared manufacturing verdict. The budgets and ranking defaults below are proposals to calibrate against benchmarks.
+
+### Score an existing final conductor
+
+From the fork root with the project dependencies installed, pass the final STL and the three ROI semi-axes in millimetres. Keep the matching `*_current_path.npz` beside the STL.
+
+```powershell
+python -m halbach_coils.coilgen.field_score "path/to/Gradient_wire_0_with_leads.stl" --roi-mm 20 20 20 --max-error-pct 5
+```
+
+Use `--min-r2 0.98` to select the volume R² criterion. Omitting both tolerances produces a single-grid survey. JSON output records the scores, worst location, sampling counts and decision at each refinement. Threshold checks require two consecutive agreeing decisions, with up to three grids. Exit codes are 0 for a survey or passing result, 1 for failed or unresolved field quality, and 2 for invalid input.
 
 ## User inputs and results
 
@@ -78,7 +88,7 @@ When the budget ends without a winner, report the best measured near miss and it
 
 Complete the stages in order for a single axis, then add assembly selection. Reuse the current configuration, presets, job runner, localization, and output conventions. The checklist records completed and verified deliverables.
 
-- [ ] **1. Final-field scoring.** Implement the evaluator and independent validation grids. Test known linear fields, signed B₀, uniform offset, off-axis distortion and a degenerate field. Reproduce the archived results above and demonstrate that peak-error and R² requirements can reach different decisions.
+- [x] **1. Final-field scoring.** The CLI and reusable scorer reproduce all three archived cases on the first grid. With refinement, the 5% peak-error test returned 2.10% for Gx, 1.28% for Gy, and 16.48% for Gz. Tests cover signed B₀, uniform offset, off-axis distortion, degenerate fields, unstable decisions and the saved-conductor CLI.
 - [ ] **2. Manufacturing verdict.** Add the reusable build profile, positive gap measurement, whole-path bend checks, groove-wall checks, and shared return-path verdict. Exercise existing dense-turn, closing-segment, crossover and unresolved-return fixtures. Test a collision-free design with insufficient winding margin.
 - [ ] **3. Headless single-axis selector.** Implement candidate isolation, bounded search, finalist promotion, ranking, mold fallback and per-candidate evidence. Compare results, runtime and missed feasible candidates with broader offline Gx/Gy/Gz grids. Verify cold-run parity and repeatable selection for completed budgets.
 - [ ] **4. One-click GUI and CLI.** Connect both entry points to the same selector. Deliver editable geometry and tolerance, saved build profiles, bilingual progress and cancellation, and the existing field viewer. Verify identical requests select equivalent output and a partial run is labeled explicitly.

@@ -1,4 +1,5 @@
 import hashlib
+import json
 from pathlib import Path
 
 import numpy as np
@@ -54,6 +55,17 @@ def test_final_current_path_rejects_modified_conductor_stl(tmp_path):
     final.write_bytes(b'modified-STL')
     with pytest.raises(ValueError, match='does not match'):
         evaluate_final_conductor(cfg, wire, final, tmp_path)
+
+
+def test_score_saved_final_stl(tmp_path, capsys):
+    from halbach_coils.coilgen.field_score import main
+    _, _, final, *_ = setup_circuit(tmp_path)
+    capsys.readouterr()
+    assert main([str(final), '--roi-mm', '10', '12', '15']) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report['status'] == 'sampled'
+    assert report['roi_semi_axes_m'] == [.01, .012, .015]
+    assert report['passes'][0]['peak_error_pct'] >= 0
 
 
 def test_final_current_path_rejects_real_self_interference(tmp_path):
