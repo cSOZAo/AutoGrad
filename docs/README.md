@@ -6,6 +6,7 @@ and shell inputs.
 
 | Document | Contents |
 | --- | --- |
+| [Auto Design guide](AUTO_DESIGN.md) | GUI and command-line use, manufacturing limits, result files and bench verification. |
 | [Auto Design implementation plan](AUTO_DESIGN_PLAN.md) | One-click gradient selection, field and winding requirements, decision algorithm, milestones and progress. |
 | [B0_FRAME.md](B0_FRAME.md) | Physical XYZ, signed components, polarity and older designs. |
 | [OUTPUT_LAYOUT.md](OUTPUT_LAYOUT.md) | GUI-dependent output names, saved language and historical compatibility. |

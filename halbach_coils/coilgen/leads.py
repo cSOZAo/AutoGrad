@@ -291,7 +291,7 @@ def load_lead_reference(input_stl: str) -> Reference:
     return reference
 
 
-def run_leads(cfg: Config, input_stl: Optional[str] = None) -> tuple[str, str, str]:
+def run_leads(cfg: Config, input_stl: Optional[str] = None, *, min_bend_m=None) -> tuple[str, str, str]:
     """Return (with_leads, coil_open, leads_only); also save a current-path NPZ.
 
     The NPZ at ``current_path_path(with_leads)`` has ``path`` shaped (N, 3),
@@ -317,6 +317,9 @@ def run_leads(cfg: Config, input_stl: Optional[str] = None) -> tuple[str, str, s
     # Normal design validates the real circular cable. Conservative groove
     # and bend recommendations must not prevent terminal generation.
     options.strict_manufacturing = False
+    if min_bend_m is not None:
+        options.min_bend_radius = min_bend_m
+        options.enforce_bend_radius = True
     options.conductor_diameter = float(cfg.wire.conductor_width)
     options.sector_angular_half = float(preset.sector_angular_half)
     print('\nGenerating surface leads from the original sweep sections...')

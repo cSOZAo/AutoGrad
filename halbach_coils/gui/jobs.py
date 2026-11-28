@@ -12,11 +12,12 @@ from pathlib import Path
 
 
 JOB_STATUS_FILENAME = '.job_status.json'
-JOB_KINDS = ('pipeline', 'batch', 'standalone', 'sweep')
+JOB_KINDS = ('pipeline', 'batch', 'standalone', 'sweep', 'auto')
 
 
 def result_job_status(kind, result):
-    partial = ((kind == 'batch' and not getattr(result, 'completed', True))
+    partial = ((kind == 'auto' and result.get('status') != 'complete')
+               or (kind == 'batch' and not getattr(result, 'completed', True))
                or getattr(result, 'needs_revision', False)
                or getattr(result, 'discarded', False)
                or (kind == 'sweep' and getattr(result, 'best_error', None) is None))
@@ -51,6 +52,16 @@ def write_job_status(output_dir, status, *, kind, pid=None, error=None):
         json.dump(record, handle, ensure_ascii=False, indent=2)
         handle.write('\n')
     os.replace(temporary, path)
+    if kind == 'auto' and status in ('cancelled', 'error'):
+        manifest = Path(output_dir) / 'auto_design.json'
+        try:
+            doc = json.loads(manifest.read_text(encoding='utf8'))
+        except (OSError, ValueError):
+            return
+        if doc.get('status') in ('running', 'starting'):
+            from halbach_coils.coilgen.auto_design import _save
+            doc.update(status=status, reason=str(error) if error else None)
+            _save(manifest, doc)
     if kind == 'batch' and status in ('cancelled', 'error'):
         _update_interrupted_batch(output_dir, status, error)
 
@@ -101,6 +112,9 @@ class _ProcessLog(io.TextIOBase):
 
 def dispatch_job(kind, cfg, extra, *, ask_user, on_progress):
     """Return small results only: paths/reports/rows, never a solved field mesh."""
+    if kind == 'auto':
+        from halbach_coils.coilgen.auto_design import design
+        return design(cfg.request, cfg.output_dir)
     if kind == 'pipeline':
         from halbach_coils.run_pipeline import run_pipeline
         return run_pipeline(cfg, ask_user=ask_user,

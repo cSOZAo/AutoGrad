@@ -241,15 +241,15 @@ def _current_path(cfg, source):
     return path
 
 
-def _round_wire_hits_mesh(path, radius, mesh):
-    """Check the real-radius capsules of an open path against a CAD solid in mm."""
+def _round_wire_hit_segment(path, radius, mesh):
+    """Return the first intersecting segment of a round cable in mm, or None."""
     limit = radius - WIRE_TOL_MM
     bounds = mesh.bounds
     low = np.minimum(path[:-1], path[1:]) - radius
     high = np.maximum(path[:-1], path[1:]) + radius
     nearby = np.flatnonzero(np.all(high >= bounds[0], axis=1) & np.all(low <= bounds[1], axis=1))
     if not len(nearby):
-        return False
+        return None
     tree, triangles, normals = mesh.triangles_tree, mesh.triangles, mesh.face_normals
     for index in nearby:
         faces = list(tree.intersection(np.r_[low[index], high[index]]))
@@ -263,10 +263,10 @@ def _round_wire_hits_mesh(path, radius, mesh):
         for endpoint in (a, b):
             closest = trimesh.triangles.closest_point(candidates, endpoint)
             if np.any(np.linalg.norm(closest - endpoint, axis=1) < limit):
-                return True
+                return int(index)
         for edge in range(3):
             if np.any(segment_distances(a, b, candidates[:, edge], candidates[:, (edge + 1) % 3]) < limit):
-                return True
+                return int(index)
         # A segment can also pierce a triangle interior without touching an edge.
         normal = normals[faces]
         start_distance = np.einsum('ij,ij->i', a - candidates[:, 0], normal)
@@ -277,17 +277,27 @@ def _round_wire_hits_mesh(path, radius, mesh):
             points = start + t[:, None] * (end - start)
             closest = trimesh.triangles.closest_point(candidates[crosses], points)
             if np.any(np.linalg.norm(closest - points, axis=1) <= WIRE_TOL_MM):
-                return True
+                return int(index)
     # If the path starts inside and never approaches a face, it is still embedded.
-    return bool(np.all(path[0] >= bounds[0]) and np.all(path[0] <= bounds[1])
-                and mesh.contains(path[:1])[0])
+    if np.all(path[0] >= bounds[0]) and np.all(path[0] <= bounds[1]) and mesh.contains(path[:1])[0]:
+        return 0
+    return None
+
+
+def _round_wire_hits_mesh(path, radius, mesh):
+    return _round_wire_hit_segment(path, radius, mesh) is not None
 
 
 def _check_conductor_solid(cfg, groove, path, solid, mesh, kind, axes, checks):
     if path is None:
         _check_pair(groove, solid, kind, axes, checks)
         return
-    if _round_wire_hits_mesh(path, cfg.wire.conductor_width * 500, mesh):
+    segment = _round_wire_hit_segment(path, cfg.wire.conductor_width * 500, mesh)
+    if segment is not None:
+        if kind == 'conductor / own former':
+            xyz = np.round(path[segment], 3).tolist()
+            raise AssemblyFeasibilityError(f'Round conductor / own former interference at segment {segment}, '
+                                           f'starting at XYZ {xyz} mm in G{cfg.gradient_axis.upper()}.')
         labels = ' / '.join('G' + axis.upper() if axis in 'xyz' else axis for axis in axes)
         raise AssemblyFeasibilityError(f'Assembly interference: round {kind} {labels}. '
                                        'Individual designs were kept; no complete assembly was published.')
@@ -461,6 +471,45 @@ def _choose_keys(batch, configs, formers, conductors, current_paths, marker_keep
                 or len(former.decompose()) != 1):
             raise RuntimeError(f'G{cfg.gradient_axis.upper()}: key operation did not leave one valid former.')
     return final, interfaces
+
+
+def validate_individual_former(cfg, result):
+    """Reload the manufactured layer and test its conductor and former against its ROI."""
+    if cfg.shell.use_custom_stl:
+        from .output_layout import locate
+        root = Path(result.output_dir)
+        cable = _one_output(root, 'leads', '*_with_leads*.stl', 'Final conductor')
+        source = {'conductor_path': str(cable),
+                  'conductor_sha256': hashlib.sha256(cable.read_bytes()).hexdigest()}
+        path = _current_path(cfg, source)
+        if path is None:
+            raise RuntimeError('Missing final current-path evidence.')
+        roi, _ = _roi_solid(cfg)
+        checks = _check_conductors([cfg], [None], [roi], [path])
+        files = sorted(locate(root, 'mold').glob('*.stl'))
+        if len(files) != 2:
+            raise RuntimeError('Expected two completed mold halves.')
+        source['former_sha256_by_name'] = {}
+        halves = []
+        for file in files:
+            solid = _solid(load_shell_stl(file, units='mm'), 'Custom mold half', one_part=True)
+            _check_pair(solid, roi, 'former / ROI', (cfg.gradient_axis, 'ROI'), checks)
+            _check_conductor_solid(cfg, None, path, solid, trimesh_from_manifold(solid),
+                                   'conductor / own former', (cfg.gradient_axis, file.name), checks)
+            source['former_sha256_by_name'][file.name] = hashlib.sha256(file.read_bytes()).hexdigest()
+            halves.append(solid)
+        _check_pair(*halves, 'former / former', tuple(f.name for f in files), checks)
+        return {'sources': source, 'checks': checks}
+    former, conductor, source = _load_layer(cfg, result)
+    path = _current_path(cfg, source)
+    if path is None:
+        raise RuntimeError('Missing final current-path evidence.')
+    roi, _ = _roi_solid(cfg)
+    checks = _check_conductors([cfg], [conductor], [roi], [path])
+    checks.extend(_check_formers([cfg], [former], [conductor], [roi], [path]))
+    _check_conductor_solid(cfg, conductor, path, former, trimesh_from_manifold(former),
+                           'conductor / own former', (cfg.gradient_axis, cfg.gradient_axis), checks)
+    return {'sources': source, 'checks': checks}
 
 
 def finalize_batch(batch, configs, results):

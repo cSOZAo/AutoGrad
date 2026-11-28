@@ -199,6 +199,26 @@ def test_round_conductors_do_not_confuse_overlapping_grooves_with_real_cable(des
         assembly._check_conductors(configs, [solid]*3, rois, paths)
 
 
+@pytest.mark.parametrize('clips_wire', [True, False])
+def test_auto_design_checks_wire_radius_against_its_own_reloaded_mold(design, clips_wire):
+    from halbach_coils.coilgen.leads import current_path_path
+
+    _, configs, results = design
+    cfg, result = configs[0], results[0]
+    wire = _wire(result)
+    # Both centerlines lie entirely inside the bore. Only the first cable clips the wall.
+    radius = cfg.shell_inner_radius - (.0004 if clips_wire else .0012)
+    np.savez(current_path_path(wire), path=[[radius, 0, -.004], [radius, 0, .004]],
+             units='m', coordinate_frame='physical_xyz', gradient_axis=cfg.gradient_axis,
+             b0_direction=cfg.b0_direction, with_leads_sha256=hashlib.sha256(wire.read_bytes()).hexdigest())
+    if clips_wire:
+        with pytest.raises(assembly.AssemblyFeasibilityError, match='conductor / own former'):
+            assembly.validate_individual_former(cfg, result)
+    else:
+        report = assembly.validate_individual_former(cfg, result)
+        assert any(check['kind'] == 'conductor / own former' for check in report['checks'])
+
+
 @pytest.mark.parametrize('interferes', [False, True])
 def test_assembly_checks_other_molds_against_round_cable(design, interferes):
     from halbach_coils.coilgen.leads import current_path_path

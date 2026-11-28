@@ -14,6 +14,7 @@ from tkinter import filedialog, ttk
 
 from .pipeline_panel import PipelinePanel
 from .batch_panel import BatchPanel
+from .auto_panel import AutoPanel
 from .sweep_panel import SweepPanel
 from .i18n import DEFAULT_LANGUAGE, LANGUAGES, Localizer
 
@@ -55,6 +56,10 @@ class CoilGenApp(tk.Tk):
         self.sweep_panel = SweepPanel(
             self.notebook, self._get_output_dir, self._set_output_dir, self)
         self.notebook.add(self.sweep_panel, text="Tikhonov sweep")
+
+        self.auto_panel = AutoPanel(self.notebook, self)
+        self.notebook.add(self.auto_panel, text='Auto Design')
+        self.panels = (self.pipeline_panel, self.batch_panel, self.sweep_panel, self.auto_panel)
 
         # Capture every widget's English source text after all panels exist.
         self._refresh_language()
@@ -122,6 +127,7 @@ class CoilGenApp(tk.Tk):
         self.notebook.tab(self.pipeline_panel, text="Pipeline")
         self.notebook.tab(self.batch_panel, text=self.tr("Batch design"))
         self.notebook.tab(self.sweep_panel, text=self.tr("Tikhonov sweep"))
+        self.notebook.tab(self.auto_panel, text=self.tr("Auto Design"))
         self.localizer.refresh_widget_tree(self)
         for panel in (self.pipeline_panel, self.batch_panel, self.sweep_panel):
             retranslate = getattr(panel, "retranslate", None)
@@ -157,12 +163,12 @@ class CoilGenApp(tk.Tk):
         if runner is not None and runner.is_running:
             self.after(60, self._finish_close)
             return
-        for panel in (self.pipeline_panel, self.batch_panel, self.sweep_panel):
+        for panel in self.panels:
             panel.runner.stop_polling()
         self.destroy()
 
     def on_job_state_changed(self):
-        panels = (self.pipeline_panel, self.batch_panel, self.sweep_panel)
+        panels = self.panels
         busy = any(panel.runner is not None and panel.runner.is_running for panel in panels)
         for panel in panels:
             panel._set_running(panel.runner is not None and panel.runner.is_running)

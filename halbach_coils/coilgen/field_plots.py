@@ -394,7 +394,7 @@ def save_field_plots(solution, output_dir: str | Path, gradient_axis: str,
 
 
 def save_plot_data(data: FieldPlotData, output_dir: str | Path,
-                   tr: Callable | None = None) -> dict:
+                   tr: Callable | None = None, *, render=True) -> dict:
     """Save an evaluated circuit, using the same figures as the result viewer."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
 
@@ -417,7 +417,7 @@ def save_plot_data(data: FieldPlotData, output_dir: str | Path,
         circuit_stage=np.asarray(data.circuit_stage),
     )
     png_paths = {}
-    for kind in PLOT_KINDS:
+    for kind in PLOT_KINDS if render else ():
         figure = create_field_figure(data, kind, tr)
         canvas = FigureCanvasAgg(figure)
         path = output / f"{project_name}_field_{kind}.png"

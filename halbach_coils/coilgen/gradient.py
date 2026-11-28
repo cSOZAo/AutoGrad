@@ -51,6 +51,7 @@ def run_gradient(
     output_dir: Optional[str] = None,
     project_stem: Optional[str] = None,
     check_overlap: Optional[bool] = None,
+    *, continuous_cache=None, screening=False,
 ) -> Tuple[object, dict, Optional[OverlapReport]]:
     """
     Run pyCoilGen for ``cfg`` and return ``(solution, metrics, overlap_report)``.
@@ -181,7 +182,8 @@ def run_gradient(
 
     # pyCoilGen resolves target_fields/ relative to CWD.
     with _chdir(output_dir):
-        solution = pyCoilGen(log, arg_dict)
+        solution = (pyCoilGen(log, arg_dict) if continuous_cache is None else
+                    pyCoilGen(log, arg_dict, continuous_cache=continuous_cache))
 
     metrics = compute_metrics(
         solution, cfg.gradient_axis, output_dir, project_stem,
@@ -190,9 +192,9 @@ def run_gradient(
         fasthenry_available=fh_available,
     )
     print_metrics_summary(metrics)
-    from .field_plots import save_field_plots
-    metrics['field_plots'] = save_field_plots(
-        solution, output_dir, cfg.gradient_axis, cfg.b0_direction, project_stem)
+    from .field_plots import field_data_from_solution, save_plot_data
+    data = field_data_from_solution(solution, cfg.gradient_axis, cfg.b0_direction, project_stem)
+    metrics['field_plots'] = save_plot_data(data, output_dir, render=not screening)
     wire_path = _paths.resolve_wire_stl_path(
         output_dir, cfg.gradient_axis, cfg.tikhonov_factor, cfg.num_levels)
     from .leads import save_lead_reference

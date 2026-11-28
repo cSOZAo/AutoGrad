@@ -127,6 +127,8 @@ def interconnect_among_groups(coil_parts: List[CoilPart], input_args, m_c_part=N
                                     min_group_dists[min_group_dists == 0] = np.inf
 
                         # Select the pair of groups with the shortest respective distance
+                        if not np.isfinite(min_group_dists).any() or group_len < 2:
+                            raise ValueError("No distinct interconnection points between contour groups.")
                         min_dist_couple1 = min_group_dists == np.min(min_group_dists)
                         min_dist_couple = np.where(min_dist_couple1)
                         couple_group1 = min_dist_couple[1][0]

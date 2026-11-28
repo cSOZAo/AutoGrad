@@ -1,0 +1,20 @@
+{
+  "layers": [
+    {"axis": "x", "radius_mm": 39, "winding_length_mm": 161.5, "roi_mm": [15, 15, 15]}
+  ],
+  "height_mm": 170,
+  "wire_mm": 1.5,
+  "bare_mm": 1.4,
+  "groove_height_mm": 3,
+  "groove_width_mm": 3,
+  "layer_gap_mm": 0,
+  "material": "Cu",
+  "b0": "+y",
+  "max_error_pct": 8,
+  "profile": {
+    "turn_gap_mm": 0.10,
+    "crossover_gap_mm": 0,
+    "groove_wall_mm": 0.10,
+    "bend_radius_mm": 1.5
+  }
+}

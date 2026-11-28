@@ -210,7 +210,8 @@ def _run_one(cfg: Config, tk: float, base_dir: str, phase: str,
         _, metrics, report = run_gradient(run_cfg, output_dir=tk_dir, check_overlap=True)
         row = _row_from_metrics(tk, phase, metrics)
         row.update(Geometry_status=('unchecked' if report is None else
-                                    'valid' if report.n_collisions == 0 else 'interference'),
+                                    'interference' if report.n_collisions else
+                                    (metrics.get('geometry_report') or {}).get('status', 'valid')),
                    Collision_sites=report.n_collisions if report is not None else '',
                    Minimum_separation_mm=(metrics.get('geometry_report') or {}).get('minimum_found_mm'),
                    Geometry_report=metrics.get('geometry_report_path', ''), Error='')

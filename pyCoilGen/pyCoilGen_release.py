@@ -60,7 +60,7 @@ from .sub_functions.export_data import export_data, check_exporter_help
 log = logging.getLogger(__name__)
 
 
-def pyCoilGen(log, input_args=None):
+def pyCoilGen(log, input_args=None, *, continuous_cache=None):
     # Create optimized coil finished coil layout
     # Author: Philipp Amrein, University Freiburg, Medical Center, Radiology, Medical Physics
     # 5.10.2021
@@ -113,7 +113,13 @@ def pyCoilGen(log, input_args=None):
     try:
         runpoint_tag = 'test'
 
-        if input_args.sf_source_file == 'none':
+        from copy import deepcopy
+        if continuous_cache is not None and 'snapshot' in continuous_cache:
+            # Owned by a single study, axis, geometry and regularization value.
+            coil_parts, combined_mesh, target_field, solution.sf_b_field = deepcopy(continuous_cache['snapshot'])
+            solution.coil_parts, solution.combined_mesh = coil_parts, combined_mesh
+            solution.target_field = target_field
+        elif input_args.sf_source_file == 'none':
             # Read the input mesh
             print('Load geometry:')
             coil_mesh, target_mesh, secondary_target_mesh = read_mesh(input_args)  # 01
@@ -224,6 +230,11 @@ def pyCoilGen(log, input_args=None):
             solution.combined_mesh = combined_mesh
             solution.sf_b_field = sf_b_field
             runpoint_tag = '08'
+            if continuous_cache is not None:
+                from .sub_functions.data_structures import CoilPart
+                seeds = [CoilPart(coil_mesh=p.coil_mesh, stream_function=p.stream_function,
+                                  current_density=p.current_density) for p in coil_parts]
+                continuous_cache['snapshot'] = deepcopy((seeds, combined_mesh, target_field, sf_b_field))
 
             if input_args.sf_dest_file != 'none':
                 print('Persist pre-optimised data:')

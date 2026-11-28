@@ -100,6 +100,8 @@ class WireConfig:
     cross_section_a_frac: float = 2.0
     cross_section_b_frac: float = 1.0
 
+    bare_diameter_m: Optional[float] = None
+
     def set_groove_dimensions(self, radial_height: float, tangential_width: float) -> None:
         """Store the groove dimensions in metres as factors of the cable diameter."""
         self.cross_section_a_frac = radial_height / self.conductor_width
@@ -543,7 +545,12 @@ class Config:
     @property
     def electrical_cross_section_area(self) -> float:
         """Area of the real circular conductor used for electrical metrics."""
-        radius = 0.5 * self.wire.conductor_width
+        diameter = self.wire.bare_diameter_m
+        if diameter is None:
+            diameter = self.wire.conductor_width
+        if not 0 < diameter <= self.wire.conductor_width:
+            raise ValueError("Bare diameter must be positive and fit inside the insulated wire.")
+        radius = 0.5 * diameter
         return float(np.pi * radius * radius)
 
     @property

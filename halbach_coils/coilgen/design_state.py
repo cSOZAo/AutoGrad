@@ -37,6 +37,9 @@ def _config_snapshot(cfg) -> dict:
     winding = asdict(cfg.winding)
     # This legacy multiplier is ignored by the current normal-shift formula.
     winding.pop('normal_shift_height_factor', None)
+    wire = asdict(cfg.wire)
+    if wire.get("bare_diameter_m") is None:
+        wire.pop("bare_diameter_m", None)  # Preserve older design signatures.
     advanced = asdict(cfg.advanced)
     # Missing in existing schema-v2 sidecars means the historical auto route.
     # Keep their signatures identical; the high route is a real design change.
@@ -50,7 +53,7 @@ def _config_snapshot(cfg) -> dict:
         'target': asdict(cfg.target),
         'cylinder': asdict(cfg.cylinder),
         'winding': winding,
-        'wire': asdict(cfg.wire),
+        'wire': wire,
         'advanced': advanced,
         'resistivity_ohm_m': cfg.fasthenry.specific_conductivity,
         'derived_geometry': {

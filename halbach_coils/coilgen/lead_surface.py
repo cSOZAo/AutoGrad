@@ -43,6 +43,7 @@ class Options:
     radius_tolerance: float = .00015
     sector_angular_half: float = .35
     strict_manufacturing: bool = True
+    enforce_bend_radius: bool = False
     conductor_diameter: float | None = None
 
     def validate(self):
@@ -248,7 +249,7 @@ def surface_lead(ring, outward, axis, origin, exit_axial, angular_offset,
     dense_t = np.linspace(0, 1, max(513, int(distance/options.max_step)*5))
     dense, _, _, curvature = eval_surface(coeff, dense_t, R, e1, e2, axis, origin, radial_profile)
     min_radius = 1/max(float(curvature.max()), 1e-12)
-    if options.strict_manufacturing and min_radius < options.min_bend_radius:
+    if (options.strict_manufacturing or options.enforce_bend_radius) and min_radius < options.min_bend_radius:
         raise GeometryRejected("Bend radius below minimum")
     arclen = np.r_[0., np.cumsum(np.linalg.norm(np.diff(dense, axis=0), axis=1))]
     sample_s = np.linspace(0, arclen[-1], int(np.ceil(arclen[-1]/options.max_step))+1)

@@ -2,6 +2,8 @@
 
 from pathlib import Path
 import sys
+import json
+from dataclasses import asdict
 
 import numpy as np
 import pytest
@@ -32,7 +34,7 @@ def test_batch_replaces_standalone_and_preserves_physical_axes(app):
 
     assert not hasattr(app, 'standalone_panel')
     assert [app.notebook.tab(tab, 'text') for tab in app.notebook.tabs()] == [
-        'Pipeline', 'Batch design', 'Tikhonov sweep']
+        'Pipeline', 'Batch design', 'Tikhonov sweep', 'Auto Design']
     app.b0_var.set('-x')
     batch = app.batch_panel._build_cfg()
     assert batch.fit_clearance == BatchConfig().fit_clearance == .0003
@@ -46,6 +48,40 @@ def test_batch_replaces_standalone_and_preserves_physical_axes(app):
     assert app.notebook.tab(app.batch_panel, 'text') == 'Diseño en lote'
     assert 'Radio máximo del molde' in app.batch_panel.total_radius_label.cget('text')
     assert 'Holgura del encaje: 0.30 mm' in app.batch_panel.preview_notice.cget('text')
+
+
+def test_auto_gui_and_cli_dispatch_same_saved_request(app, monkeypatch, tmp_path):
+    from tkinter import filedialog
+    from halbach_coils.coilgen import auto_design
+    from halbach_coils.gui.jobs import dispatch_job
+
+    example = Path(__file__).resolve().parents[1] / 'halbach_coils/assets/auto_design_example.json'
+    data = json.loads(example.read_text(encoding='utf8'))
+    del data['max_error_pct']
+    data.update(min_r2=0.98, output_language='es', b0='-z')
+    settings = tmp_path / 'input.json'
+    settings.write_text(json.dumps(data), encoding='utf8')
+    saved = tmp_path / 'saved.json'
+    panel = app.auto_panel
+    monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kwargs: str(settings))
+    monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kwargs: str(saved))
+    panel._load()
+    assert panel.criteria.get() == 'r2' and panel.tolerance.get() == '0.98'
+    assert app.language_var.get() == 'es' and app.b0_var.get() == '-z'
+    panel._save()
+    requests = []
+
+    def run(req, output_dir):
+        requests.append(asdict(req))
+        return {'status': 'complete', 'summary': 'OK'}
+
+    monkeypatch.setattr(auto_design, 'design', run)
+    monkeypatch.setattr(panel.runner, 'run_job', lambda kind, cfg, **kwargs:
+                        dispatch_job(kind, cfg, {}, ask_user=None, on_progress=None))
+    app._set_output_dir(str(tmp_path))
+    panel._run()
+    assert auto_design.main([str(saved), '--output-dir', str(tmp_path / 'cli')]) == 0
+    assert requests[0] == requests[1] == json.loads(saved.read_text(encoding='utf8'))
 
 
 def test_batch_converts_mm_and_keeps_per_axis_values_when_reordered(app):
