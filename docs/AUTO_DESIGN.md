@@ -7,6 +7,10 @@ Launch `AutoGrad.bat`, select an output directory and open **Auto Design**. Choo
 - Choose maximum peak field error (%) or minimum volume R². The evaluator fits the signed field along B₀ across the ROI at 1 A. Peak error is relative to the fitted field change from the ROI center to one edge. Both measures appear in the result regardless of which one controls acceptance.
 - **Stop** cancels the worker and its children and retains the study manifest and partial outputs. **Save design settings** writes a request you can reuse in either interface. FastHenry is optional.
 
+## Inspecting dimensions
+
+The **3D view** updates as you edit dimensions. Drag to rotate and use the mouse wheel to zoom. Each selected mold has its own color. Dotted rings show the ends of its active winding length. **Inspect layer** selects the ROI shown inside the molds and the layer shown in **Cylinder radial section**. The section shows the bore, outer radius, groove profile and wire diameter. For custom STL halves, the preview uses the measured cylindrical envelope. Hover over a parameter label or value for a short explanation in the current interface language.
+
 ## Command line
 
 Run from this checkout with its project environment.

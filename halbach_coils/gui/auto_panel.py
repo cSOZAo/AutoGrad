@@ -10,7 +10,38 @@ from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
 from halbach_coils.coilgen.auto_design import BuildProfile, Layer, Request
+from .advanced_controls import _HoverHelp
+from .auto_preview import AutoPreview
 from .runner import JobCancelled, WorkerRunner
+
+
+HELP = {
+    "Axis": "Include this gradient direction in the design.",
+    "Outer radius": "Distance from the cylinder axis to the outside of this mold, in mm.",
+    "Winding length": "Length along the cylinder available for this winding, in mm.",
+    "ROI Rx": "Distance from the center to the edge of the field evaluation region along X, in mm.",
+    "ROI Ry": "Distance from the center to the edge of the field evaluation region along Y, in mm.",
+    "ROI Rz": "Distance from the center to the edge of the field evaluation region along Z, in mm.",
+    "Cylinder height": "Full end-to-end length of the mold shared by all selected axes, in mm.",
+    "Insulated diameter": "Outside diameter of the wire including insulation. Used to check winding clearance and groove fit.",
+    "Bare diameter": "Diameter of the metal conductor used to calculate electrical resistance.",
+    "Groove height": "Full radial dimension of the groove profile, in mm.",
+    "Groove width": "Full width of the groove across the winding, in mm.",
+    "Layer gap": "Radial spacing between the two groove layers of one winding, in mm.",
+    "Turn gap": "Minimum surface-to-surface gap between neighboring insulated turns on the same layer.",
+    "Crossover gap": "Minimum surface-to-surface gap where insulated wires cross on different layers.",
+    "Minimum groove wall": "Minimum thickness of material left between separate grooves on the same layer.",
+    "Minimum bend radius": "Smallest allowed bend radius along the wire centerline, including the leads.",
+    "STL": "Use two STL halves in mm as the mold for one selected gradient.",
+    "Generated cylinder": "Build the mold from the entered cylinder dimensions.",
+    "Material": "Wire metal used to calculate resistance: copper (Cu), aluminum (Al) or silver (Ag).",
+    "Max. peak error (%)": "Largest allowed field deviation, as a percentage of the fitted field change from the ROI center to its edge.",
+    "Minimum R²": "Minimum R² of the linear field fit inside the ROI. A value closer to 1 requires a more linear field.",
+    "Assembly keys": "Add alignment keys between adjacent molds in a concentric assembly.",
+    "B₀ marks": "Mark the main magnetic field orientation on the mold.",
+    "FastHenry": "Run optional electrical extraction on the final conductor to estimate inductance and resistance.",
+    "Inspect layer": "Choose the layer whose ROI and radial section are shown.",
+}
 
 
 class AutoPanel(ttk.Frame):
@@ -19,20 +50,29 @@ class AutoPanel(ttk.Frame):
         self.root = root
         self.enabled, self.layer_fields, self.entries = {}, {}, {}
         self.custom_halves = None
-        geometry = ttk.LabelFrame(self, text="Geometry (mm)", padding=6)
+        self._preview_pending = None
+        self._tooltips = []
+        self.split = ttk.Panedwindow(self, orient="horizontal")
+        self.split.pack(fill="both", expand=True)
+        form = ttk.Frame(self.split)
+        self.split.add(form, weight=0)
+        geometry = ttk.LabelFrame(form, text="Geometry (mm)", padding=6)
         geometry.pack(fill="x")
-        for col, title in enumerate(
-            ("Axis", "Outer radius", "Winding length", "ROI Rx", "ROI Ry", "ROI Rz")
-        ):
-            ttk.Label(geometry, text=title).grid(row=0, column=col, padx=4)
+        columns = ("Axis", "Outer radius", "Winding length", "ROI Rx", "ROI Ry", "ROI Rz")
+        for col, title in enumerate(columns):
+            self._help(ttk.Label(geometry, text=title), title).grid(row=0, column=col, padx=3)
         for row, axis in enumerate("xyz", 1):
             self.enabled[axis] = tk.BooleanVar(value=axis == "x")
-            ttk.Checkbutton(geometry, text="G" + axis, variable=self.enabled[axis]).grid(row=row, column=0)
+            self._help(
+                ttk.Checkbutton(geometry, text="G" + axis, variable=self.enabled[axis]), "Axis"
+            ).grid(row=row, column=0)
             values = [tk.StringVar(value=str(v)) for v in (39 + 6 * (row - 1), 161.5, 20, 20, 20)]
             self.layer_fields[axis] = values
             for col, var in enumerate(values, 1):
-                ttk.Entry(geometry, textvariable=var, width=12).grid(row=row, column=col, padx=4)
-        build = ttk.LabelFrame(self, text="Wire and mold (mm)", padding=6)
+                self._help(ttk.Entry(geometry, textvariable=var, width=8), columns[col]).grid(
+                    row=row, column=col, padx=3
+                )
+        build = ttk.LabelFrame(form, text="Wire and mold (mm)", padding=6)
         build.pack(fill="x", pady=5)
         fields = [
             ("height_mm", "Cylinder height", 170),
@@ -47,27 +87,49 @@ class AutoPanel(ttk.Frame):
             ("bend_radius_mm", "Minimum bend radius", 3),
         ]
         for i, (key, label, value) in enumerate(fields):
-            row, col = divmod(i, 3)
-            ttk.Label(build, text=label).grid(row=row, column=col * 2, sticky="e", padx=4)
+            row, col = divmod(i, 2)
+            self._help(ttk.Label(build, text=label), label).grid(
+                row=row, column=col * 2, sticky="e", padx=4
+            )
             var = self.entries[key] = tk.StringVar(value=str(value))
-            ttk.Entry(build, width=10, textvariable=var).grid(row=row, column=col * 2 + 1, sticky="w")
+            self._help(ttk.Entry(build, width=8, textvariable=var), label).grid(
+                row=row, column=col * 2 + 1, sticky="w"
+            )
         self.shell_label = tk.StringVar(value="")
-        ttk.Button(build, text="Choose STL halves (mm)", command=self._pick_halves).grid(row=4, column=0)
-        ttk.Button(build, text="Generated cylinder", command=self._clear_halves).grid(row=4, column=1)
-        ttk.Label(build, textvariable=self.shell_label).grid(row=4, column=2, columnspan=4, sticky="w")
-        options = ttk.Frame(self)
+        self._help(ttk.Button(build, text="Choose STL halves (mm)", command=self._pick_halves), "STL").grid(
+            row=5, column=0, columnspan=2
+        )
+        self._help(
+            ttk.Button(build, text="Generated cylinder", command=self._clear_halves), "Generated cylinder"
+        ).grid(row=5, column=2, columnspan=2)
+        ttk.Label(build, textvariable=self.shell_label, wraplength=360).grid(
+            row=6, column=0, columnspan=4, sticky="w"
+        )
+        options = ttk.Frame(form)
         options.pack(fill="x")
         self.material = tk.StringVar(value="Cu")
-        ttk.Combobox(
-            options, textvariable=self.material, values=("Cu", "Al", "Ag"), width=4, state="readonly"
+        self._help(ttk.Label(options, text="Material"), "Material").pack(side="left")
+        self._help(
+            ttk.Combobox(
+                options, textvariable=self.material, values=("Cu", "Al", "Ag"), width=4, state="readonly"
+            ),
+            "Material",
         ).pack(side="left")
         self.criteria = tk.StringVar(value="peak")
         for label, value in [("Max. peak error (%)", "peak"), ("Minimum R²", "r2")]:
-            ttk.Radiobutton(
-                options, text=label, value=value, variable=self.criteria, command=self._change_tolerance
+            self._help(
+                ttk.Radiobutton(
+                    options, text=label, value=value, variable=self.criteria, command=self._change_tolerance
+                ),
+                label,
             ).pack(side="left", padx=4)
         self.tolerance = tk.StringVar(value="5")
-        ttk.Entry(options, textvariable=self.tolerance, width=8).pack(side="left")
+        self._help(
+            ttk.Entry(options, textvariable=self.tolerance, width=6),
+            lambda: "Minimum R²" if self.criteria.get() == "r2" else "Max. peak error (%)",
+        ).pack(side="left")
+        switches = ttk.Frame(form)
+        switches.pack(fill="x")
         self.flags = {}
         for key, label, value in [
             ("keys", "Assembly keys", True),
@@ -75,7 +137,10 @@ class AutoPanel(ttk.Frame):
             ("fasthenry", "FastHenry", False),
         ]:
             var = self.flags[key] = tk.BooleanVar(value=value)
-            ttk.Checkbutton(options, text=label, variable=var).pack(side="left", padx=4)
+            self._help(ttk.Checkbutton(switches, text=label, variable=var), label).pack(side="left", padx=4)
+        self.preview = AutoPreview(self.split, root.tr)
+        self.split.add(self.preview, weight=1)
+        self._help(self.preview.layer_box, "Inspect layer")
         actions = ttk.Frame(self)
         actions.pack(fill="x", pady=6)
         self.run_btn = ttk.Button(actions, text="Design gradient", command=self._run)
@@ -88,13 +153,54 @@ class AutoPanel(ttk.Frame):
         ttk.Button(actions, text="Load design settings", command=self._load).pack(side="left")
         self.progress = ttk.Progressbar(actions, mode="indeterminate")
         self.progress.pack(side="left", padx=8)
-        self.log = ScrolledText(self, height=12)
-        self.log.pack(fill="both", expand=True)
+        self.log = ScrolledText(self, height=5)
+        self.log.pack(fill="x")
         self.runner = WorkerRunner(self.log, self.progress, root)
+        dimensions = [self.entries[k] for k in self.entries if k not in BuildProfile.__dataclass_fields__]
+        for var in [
+            *self.enabled.values(),
+            *(v for row in self.layer_fields.values() for v in row),
+            *dimensions,
+            root.b0_var,
+        ]:
+            var.trace_add("write", self._schedule_preview)
+        self.bind("<Map>", self._schedule_preview, add="+")
+        self.bind("<Destroy>", self._cancel_preview, add="+")
+
+    def _help(self, widget, key):
+        self._tooltips.append(
+            _HoverHelp(widget, lambda: self.root.tr(HELP[key() if callable(key) else key]))
+        )
+        return widget
+
+    def _cancel_preview(self, event=None):
+        if (event is None or event.widget is self) and self._preview_pending is not None:
+            self.after_cancel(self._preview_pending)
+            self._preview_pending = None
+
+    def _schedule_preview(self, *_):
+        self._cancel_preview()
+        if self.winfo_ismapped():
+            self._preview_pending = self.after(160, self._redraw_preview)
+
+    def _redraw_preview(self):
+        self._cancel_preview()
+        try:
+            _, layers = Request(**self._geometry(), b0=self.root.b0_var.get()).configurations()
+            self.preview.set_layers(layers)
+        except (ValueError, OSError, OverflowError) as exc:
+            message = str(exc)
+            if message.startswith("could not convert string to float"):
+                message = "Enter the design values to see the preview."
+            self.preview.set_layers([], message)
+
+    def retranslate(self):
+        self._schedule_preview()
 
     def _clear_halves(self):
         self.custom_halves = None
         self.shell_label.set("")
+        self._schedule_preview()
 
     def _pick_halves(self):
         from halbach_coils.coilgen.geometry import detect_fusion_cylinder_dims
@@ -117,25 +223,29 @@ class AutoPanel(ttk.Frame):
     def _change_tolerance(self):
         self.tolerance.set("5" if self.criteria.get() == "peak" else "0.98")
 
-    def request(self):
-        values = {k: float(v.get()) for k, v in self.entries.items()}
-        profile = BuildProfile(**{k: values.pop(k) for k in BuildProfile.__dataclass_fields__})
+    def _geometry(self):
+        values = {
+            k: float(v.get()) for k, v in self.entries.items() if k not in BuildProfile.__dataclass_fields__
+        }
         layers = []
         for axis, fields in self.layer_fields.items():
             if self.enabled[axis].get():
                 radius, length, *roi = [float(v.get()) for v in fields]
                 layers.append(Layer(axis, radius, length, roi))
+        return dict(layers=layers, custom_shell_halves=self.custom_halves, **values)
+
+    def request(self):
         tol = float(self.tolerance.get())
         req = Request(
-            layers=layers,
-            profile=profile,
+            **self._geometry(),
+            profile=BuildProfile(
+                **{k: float(self.entries[k].get()) for k in BuildProfile.__dataclass_fields__}
+            ),
             material=self.material.get(),
             b0=self.root.b0_var.get(),
-            custom_shell_halves=self.custom_halves,
             max_error_pct=tol if self.criteria.get() == "peak" else None,
             min_r2=tol if self.criteria.get() == "r2" else None,
             output_language=self.root.language_var.get(),
-            **values,
             **{k: v.get() for k, v in self.flags.items()},
         )
         req.configurations()

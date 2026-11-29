@@ -129,7 +129,7 @@ class CoilGenApp(tk.Tk):
         self.notebook.tab(self.sweep_panel, text=self.tr("Tikhonov sweep"))
         self.notebook.tab(self.auto_panel, text=self.tr("Auto Design"))
         self.localizer.refresh_widget_tree(self)
-        for panel in (self.pipeline_panel, self.batch_panel, self.sweep_panel):
+        for panel in self.panels:
             retranslate = getattr(panel, "retranslate", None)
             if retranslate is not None:
                 retranslate()

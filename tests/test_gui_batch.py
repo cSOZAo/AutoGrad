@@ -84,6 +84,73 @@ def test_auto_gui_and_cli_dispatch_same_saved_request(app, monkeypatch, tmp_path
     assert requests[0] == requests[1] == json.loads(saved.read_text(encoding='utf8'))
 
 
+def test_auto_preview_tracks_dimensions_and_selected_layer(app):
+    import tkinter as tk
+
+    panel = app.auto_panel
+    view = panel.preview
+    app.deiconify()
+    app.notebook.select(panel)
+    app.update()
+
+    def wait_for_edit():
+        ready = tk.BooleanVar(app)
+        app.after(240, ready.set, True)
+        app.wait_variable(ready)
+
+    panel.enabled['z'].set(True)
+    panel.layer_fields['z'][1].set('120')
+    panel.layer_fields['z'][2].set('12')
+    panel.entries['bare_mm'].set('1.2')
+    wait_for_edit()
+    assert view.layer_box.cget('values') == ('Gx', 'Gz')
+    assert view.volume.get_zlim() == pytest.approx([-85, 85])
+    ends = [line.get_data_3d()[2][0] for line in view.volume.lines if line.get_linestyle() == ':']
+    assert ends == pytest.approx([-80.75, 80.75, -60, 60])
+    view.layer_box.set('Gz')
+    view.layer_box.event_generate('<<ComboboxSelected>>')
+    assert 'Gz' in view.note.cget('text') and '12 × 20 × 20' in view.note.cget('text')
+    view.tabs.select(1)
+    app.update()
+    assert '1.2 mm' in view.note.cget('text')
+    assert any('51.0' in text.get_text() for text in view.section.texts)
+
+    panel.entries['height_mm'].set('')
+    wait_for_edit()
+    assert not view.layers and not view.volume.lines and not view.section.patches
+    assert 'Enter the design values' in view.note.cget('text')
+    panel.entries['height_mm'].set('170')
+    panel.enabled['z'].set(False)
+    wait_for_edit()
+    assert view.layer.get() == 'Gx'
+    assert view.section.patches
+
+
+def test_auto_parameter_hover_shows_active_criterion_in_current_language(app):
+    import time
+
+    panel = app.auto_panel
+    app.deiconify()
+    app.notebook.select(panel)
+    app.update()
+    tip = next(t for t in panel._tooltips if t.widget.winfo_class() == 'TEntry'
+               and str(t.widget.cget('textvariable')) == str(panel.tolerance))
+    assert 'Largest allowed field deviation' in tip.get_text()
+    panel.criteria.set('r2')
+    app.language_var.set('es')
+    app._on_language_changed()
+    tip.widget.event_generate('<Enter>', x=1, y=1)
+    # Tk maps a newly created tooltip on an idle event after its hover timer.
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline and (tip.window is None or not tip.window.winfo_viewable()):
+        app.update()
+        time.sleep(.01)
+    assert tip.window is not None and tip.window.winfo_viewable()
+    assert 'R² mínimo' in tip.window.winfo_children()[0].cget('text')
+    tip.widget.event_generate('<Leave>')
+    assert tip.window is None
+
+
 def test_batch_converts_mm_and_keeps_per_axis_values_when_reordered(app):
     from halbach_coils.coilgen.batch import build_layer_configs
 

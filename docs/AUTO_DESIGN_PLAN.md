@@ -2,7 +2,7 @@
 
 **Auto Design** is AutoGrad's one-click gradient designer. The user specifies the physical geometry and an allowable field error. AutoGrad selects the winding parameters, routes the conductor, verifies its field and winding clearances, and produces a mold or concentric assembly. The recommendation is the strongest verified gradient per ampere among the candidates evaluated, with a preference for easier winding when efficiencies are close.
 
-**Status as of 2026-11-28.** The selector, GUI, CLI, mold export and concentric assembly selection are implemented on the fork's `codex/auto-design` branch. Physical calibration is the remaining milestone. Start with the [Auto Design guide and example](AUTO_DESIGN.md).
+**Status as of 2026-11-29.** The selector, GUI, CLI, mold export and concentric assembly selection are implemented on the fork's `codex/auto-design` branch. Auto Design now includes a live 3D dimension preview, the Pipeline radial section for each selected mold, and English and Spanish parameter tooltips. Physical calibration is the remaining milestone. Start with the [Auto Design guide and example](AUTO_DESIGN.md).
 
 ### Score an existing final conductor
 
