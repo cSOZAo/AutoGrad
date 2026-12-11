@@ -59,7 +59,7 @@ def _routing_variants(args, diameter):
             yield candidate
 
 
-def recover_routing(seed, original, args, steps, *, finalize=None):
+def recover_routing(seed, original, args, steps, *, finalize=None, max_retries=None):
     """Keep the first fully cleared candidate, or the original rejected result.
 
     ``steps`` rebuilds interconnections, shifts, optional PCB data and the
@@ -78,6 +78,8 @@ def recover_routing(seed, original, args, steps, *, finalize=None):
                    requested_cut_side=list(getattr(args, 'force_cut_selection', [])),
                    attempts=[])
     for number, variant in enumerate(_routing_variants(args, diameter), 1):
+        if max_retries is not None and number > max_retries:
+            break
         attempt = dict(cut_width_mm=float(variant.interconnection_cut_width*1000),
                        cut_side=list(variant.force_cut_selection))
         history['attempts'].append(attempt)

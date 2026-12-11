@@ -222,6 +222,8 @@ class WorkerRunner:
         if self.progress is not None and status != 'partial':
             self.progress.configure(value=100 if error is None else 0)
         self.log('\n>> CANCELLED\n' if status == 'cancelled' else
+                 '\n>> ' + self.root.tr('Search finished without a verified design. Closest results kept.') + '\n'
+                 if self.job_kind == 'auto' and status == 'partial' else
                  '\n>> INCOMPLETE — available results were kept.\n' if status == 'partial' else
                  f'\n>> ERROR: {error}\n' if error else '\n>> DONE\n')
         self._state_changed()

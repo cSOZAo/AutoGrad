@@ -1,11 +1,13 @@
 # Auto Design
 
-Launch `AutoGrad.bat`, select an output directory and open **Auto Design**. Choose the gradients, enter the cylinder and winding dimensions in mm, then choose **Design gradient**. For a first simulation use **Load design settings** and open [the example request](../halbach_coils/assets/auto_design_example.json). Its allowances illustrate a numerical study. Set your wire and fabrication limits for your own design.
+Launch **AutoGrad.bat**, select an output directory and open **Auto Design**.
 
-- Each selected axis takes a mold outer radius, active winding length and three ROI semi-axes. The layers share a mold height, wire/build profile and signed B₀. Radius determines nesting order. For a single custom former, choose its two mm STL halves. The GUI measures its dimensions.
-- The insulated diameter determines physical fit. The bare diameter and selected material determine electrical area and analytical resistance. The turn and crossover gaps are surface-to-surface distances. The wall requirement bounds the plastic between separate grooves on the same layer. Minimum bend radius applies to the winding and both terminals.
-- Choose maximum peak field error (%) or minimum volume R². The evaluator fits the signed field along B₀ across the ROI at 1 A. Peak error is relative to the fitted field change from the ROI center to one edge. Both measures appear in the result regardless of which one controls acceptance.
-- **Stop** cancels the worker and its children and retains the study manifest and partial outputs. **Save design settings** writes a request you can reuse in either interface. FastHenry is optional.
+1. Enter the axes, mold height, outer radii, winding lengths, ROI semi-axes, wire diameters, groove dimensions and layer gap in mm. For a single custom former, choose its two STL halves in mm. The app measures their cylindrical envelope. The scanner direction comes from the main B₀ setting. For a quick test, load the [example request](../halbach_coils/assets/auto_design_example.json).
+2. Choose **maximum peak error** or **minimum R²**. Peak error compares the largest sampled deviation across the ROI and its boundary with the fitted field change from center to edge. R² measures the fit across the interior. A high R² can coexist with large local errors.
+3. Click **Design gradient**. Each axis keeps its best five results. The table shows the last updated axis, total attempts, contour levels (N), Tikhonov factor (Tk), signed slope, R², peak error and verification status. A contour level can produce multiple loops.
+4. Click **Finish with best** when ready. The search runs until you finish it, including after a passing design appears. Finishing waits for the current candidate, then checks assembly combinations for concentric sets. A difficult route or mold can take several minutes. The closest results remain available if none qualifies.
+
+**Save design settings** writes a reusable request. **Load design settings** also accepts an earlier study's auto_design.json. It starts a fresh search with those dimensions and tolerance, ignoring legacy manual build limits. Keep the original custom STL files accessible.
 
 ## Inspecting dimensions
 
@@ -19,17 +21,17 @@ Run from this checkout with its project environment.
 .\.venv\Scripts\python.exe -m halbach_coils.coilgen.auto_design halbach_coils/assets/auto_design_example.json --output-dir results/one-click-example
 ```
 
-Supply a new study directory for each run. To require R² instead, replace the example's `"max_error_pct": 8` with `"min_r2": 0.98`. To design a set, add rows to `layers` with distinct axes and sufficient radial space. Optional keys include `keys`, `markers`, `fasthenry`, `output_language` (`en` or `es`), and `custom_shell_halves` (two paths for one axis).
+Supply a new study directory for each run. For a bounded comparison append `--max-trials 8` (per axis). For a continuous run create an empty `.finish` file in the study directory to finish after the current attempt. Ctrl+C during search interrupts the active attempt and finalizes previously completed trials.
+
+To require R² instead, replace the example's `"max_error_pct": 8` with `"min_r2": 0.98`. To design a set, add rows to `layers` with distinct axes and sufficient radial space. Optional keys include `keys`, `markers`, `fasthenry`, `output_language` (`en` or `es`), and `custom_shell_halves` (two paths for one axis).
 
 ## Reading the result
 
-Open **Summary.txt** for the selected axis, efficiency, field error, clearance, bend radius and output paths. **auto_design.json** holds each attempt, effective settings or the referenced geometry report, field refinement history, signed current direction, limiting physical locations, and checked CAD sources. A successful single-axis design has its mold under the selected candidate directory. For a completed multi-axis set use the STLs under **Assembly/** (localized in Spanish). Inspect the saved plots through **Results > Open field plots**.
+**Summary.txt** lists the current leaders and output paths. **auto_design.json** holds the request, counters, latest outcome, retained results and their evidence. Each axis keeps up to five candidates, with one temporary working directory across the study. Displaced candidate directories are deleted during the search. Copy any lower-ranked result you want to preserve before it is displaced.
 
-The search spends its budget on regularization and contour levels, and tries alternative cuts and ramps on difficult geometries. Provisional estimates guide which paths receive expensive terminal and field checks. Every accepted path passes the final-conductor tests. The fit can calibrate a uniform offset and gain. Only sampled volume and boundary points contribute to the reported field quality.
+Verified molds rank first. Within 2% of the strongest remaining slope magnitude, the selector favors space for winding, then lower peak error and electrical losses. Unfilled slots show near misses. A failed or unresolved field test, winding failure or failed CAD check cannot qualify. The CLI returns zero only for a verified result. Use the selected mold paths or the completed **Assembly/** parts for a set. Inspect field plots through **Results > Open field plots**.
 
-Round-wire gaps use nonlocal segment distances. Groove checks use conservative separating bounds on the actual ordered sections, including subtraction allowances. A lower-bound failure means the requested web could not be established. Bend radius is evaluated at the wire-diameter length scale and on the analytic terminal curves. The final CAD check tests the full round cable against the triangles of its own exported mold, including bends between centerline samples. The solver also checks the return-layer pattern, accessible terminal ends, mold integrity and ROI occupancy. Wire installation through a specific printed crossover is a bench observation.
-
-**No verified design** means the explored candidates failed, or calculations ended without sufficient evidence. Review the limiting dimensions and individual statuses before changing a requirement. The running, cancelled, error and complete states are recorded separately. The CLI returns zero for a completed verified design.
+The selector checks return routing, terminal access, insulated wire overlap and bend geometry. It derives a geometric bend floor from the wire radius. Tighter spacing, tighter bends and uncertain groove webs reduce winding preference. The conservative web estimate includes subtraction allowances. A negative bound prompts inspection and does not establish actual overlap. The exported mold must still pass connectivity and round-cable fit checks. The software cannot infer printer accuracy, enamel strain limits or actual winding access from dimensions alone. Inspect thin webs and test a coupon before fabrication.
 
 ## Winding coupon and field survey
 

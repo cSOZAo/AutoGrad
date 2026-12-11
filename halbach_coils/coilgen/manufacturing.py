@@ -71,7 +71,7 @@ def _same_layer(coords, i, j, cfg):
     return ~((high[i] & low[j]) | (low[i] & high[j]))
 
 
-def manufacturing_report(cfg, profile, path, rings):
+def manufacturing_report(cfg, profile, path, rings, *, advisory_web=False):
     """Return lower bounds in mm, limiting positions in physical metres."""
     profile.validate()
     diameter = cfg.wire.conductor_width
@@ -139,10 +139,11 @@ def manufacturing_report(cfg, profile, path, rings):
         k = int(np.argmin(gaps))
         if gaps[k] < web:
             web, web_xyz = float(gaps[k]), centers[a[k]].tolist()
+    advisories = []
     if web < profile.groove_wall_mm - 1e-8:
-        problems.append(f"Groove wall lower bound {web:.3f} mm requires {profile.groove_wall_mm:g} mm.")
+        (advisories if advisory_web else problems).append(f"Groove wall lower bound {web:.3f} mm requires {profile.groove_wall_mm:g} mm.")
     floor = (limit - diameter) * 1000
-    violations = [0.0, profile.groove_wall_mm - web, -min(terminal_extension)]
+    violations = [0.0, 0.0 if advisory_web else profile.groove_wall_mm - web, -min(terminal_extension)]
     if radius is not None:
         violations.append(profile.bend_radius_mm - radius)
     if len(gap):
@@ -150,6 +151,7 @@ def manufacturing_report(cfg, profile, path, rings):
     return dict(
         passed=not problems,
         problems=problems,
+        advisories=advisories,
         bend_radius_mm=radius,
         max_shortfall_mm=float(max(violations)),
         terminal_extension_mm=terminal_extension.tolist(),

@@ -59,7 +59,13 @@ def write_job_status(output_dir, status, *, kind, pid=None, error=None):
         except (OSError, ValueError):
             return
         if doc.get('status') in ('running', 'starting'):
-            from halbach_coils.coilgen.auto_design import _save
+            from halbach_coils.coilgen.auto_design import _save, _discard
+            for axis, stats in doc.get("stats", {}).items():
+                working = stats.pop("working", None)
+                if working and axis in ("x", "y", "z"):
+                    parent = Path(output_dir).resolve() / ("G" + axis.upper())
+                    if parent.resolve().parent == Path(output_dir).resolve():
+                        _discard(parent / working, parent)
             doc.update(status=status, reason=str(error) if error else None)
             _save(manifest, doc)
     if kind == 'batch' and status in ('cancelled', 'error'):
@@ -114,7 +120,7 @@ def dispatch_job(kind, cfg, extra, *, ask_user, on_progress):
     """Return small results only: paths/reports/rows, never a solved field mesh."""
     if kind == 'auto':
         from halbach_coils.coilgen.auto_design import design
-        return design(cfg.request, cfg.output_dir)
+        return design(cfg.request, cfg.output_dir, **({"on_progress": on_progress} if on_progress else {}))
     if kind == 'pipeline':
         from halbach_coils.run_pipeline import run_pipeline
         return run_pipeline(cfg, ask_user=ask_user,

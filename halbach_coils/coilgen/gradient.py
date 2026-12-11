@@ -182,8 +182,12 @@ def run_gradient(
 
     # pyCoilGen resolves target_fields/ relative to CWD.
     with _chdir(output_dir):
-        solution = (pyCoilGen(log, arg_dict) if continuous_cache is None else
-                    pyCoilGen(log, arg_dict, continuous_cache=continuous_cache))
+        # Auto Design explores other routing families across trials. Avoid
+        # exhausting every cut variant on one already crowded winding.
+        options = {} if continuous_cache is None else {"continuous_cache": continuous_cache}
+        if screening:
+            options["max_routing_retries"] = 1
+        solution = pyCoilGen(log, arg_dict, **options)
 
     metrics = compute_metrics(
         solution, cfg.gradient_axis, output_dir, project_stem,

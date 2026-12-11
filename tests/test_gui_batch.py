@@ -60,7 +60,8 @@ def test_auto_gui_and_cli_dispatch_same_saved_request(app, monkeypatch, tmp_path
     del data['max_error_pct']
     data.update(min_r2=0.98, output_language='es', b0='-z')
     settings = tmp_path / 'input.json'
-    settings.write_text(json.dumps(data), encoding='utf8')
+    data['profile'] = {'bend_radius_mm': 3}
+    settings.write_text(json.dumps({'request': data}), encoding='utf8')
     saved = tmp_path / 'saved.json'
     panel = app.auto_panel
     monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kwargs: str(settings))
@@ -82,6 +83,13 @@ def test_auto_gui_and_cli_dispatch_same_saved_request(app, monkeypatch, tmp_path
     panel._run()
     assert auto_design.main([str(saved), '--output-dir', str(tmp_path / 'cli')]) == 0
     assert requests[0] == requests[1] == json.loads(saved.read_text(encoding='utf8'))
+    assert 'profile' not in requests[0]
+    assert set(panel.entries) == {'height_mm', 'bare_mm', 'wire_mm', 'groove_width_mm',
+                                  'groove_height_mm', 'layer_gap_mm'}
+    panel._leaders('z', 12, 'leaders', [(28, 100, 'field_failed', {
+        'slope_mT_per_m_per_A': .28, 'volume_r2': .999, 'peak_error_pct': 11.38})])
+    assert panel.board.heading('status', 'text') == 'GZ · #12'
+    assert len(panel.board.get_children()) == 1
 
 
 def test_auto_preview_tracks_dimensions_and_selected_layer(app):

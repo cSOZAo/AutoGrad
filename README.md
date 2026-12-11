@@ -34,7 +34,7 @@ virtual environment and leaves global Python packages unchanged.
 
 | Mode | Workflow |
 | --- | --- |
-| **Auto Design** | Choose geometry, build allowances and field accuracy. Search, route and verify a single winding or a concentric set. See the [Auto Design guide](docs/AUTO_DESIGN.md). |
+| **Auto Design** | Enter dimensions and one field limit. Follow the continuous search and finish with the best verified winding or concentric set. See the [Auto Design guide](docs/AUTO_DESIGN.md). |
 | **Pipeline** | Optimise one gradient, route its terminal leads, evaluate the final conductor and carve the winding grooves into a mould. |
 | **Batch design** | Run the selected concentric gradients in their nesting order, optionally in parallel, check their final geometry and export the assembled moulds. |
 | **Tikhonov sweep** | Compare regularisation factors, validate winding clearance, optionally refine the range and restore a valid result in Pipeline. |

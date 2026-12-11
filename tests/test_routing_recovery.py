@@ -75,3 +75,13 @@ def test_valid_geometry_is_unchanged_and_explicit_cut_side_is_respected(monkeypa
     variants = list(recovery._routing_variants(args, .0015))
     assert len(variants) == 2
     assert all(item.force_cut_selection == ['high'] for item in variants)
+
+
+def test_screening_limits_retries_without_relaxing_contact_check(monkeypatch):
+    original = [NS(groups=[], clearance_report={})]
+    args = inputs()
+    seed = recovery.capture_routing_inputs(original, args)
+    monkeypatch.setattr(recovery, '_physical_status', lambda *_: (2, .0005))
+    assert recovery.recover_routing(seed, original, args, (), max_retries=1) is original
+    history = original[0].clearance_report['routing_recovery']
+    assert history['status'] == 'unresolved' and len(history['attempts']) == 1

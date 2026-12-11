@@ -18,6 +18,15 @@ LANGUAGES = {"en": "English", "es": "Español"}
 TRANSLATIONS: dict[str, dict[str, str]] = {
     "es": {
         'Auto Design': 'Diseño automático',
+        "Verified": "Verificado",
+        "Mold fit": "Ajuste del molde",
+        "Fit": "Ajuste",
+        "Field limit": "Límite de campo",
+        "Routing": "Recorrido",
+        "Search finished without a verified design. Closest results kept.": "Búsqueda terminada sin un diseño verificado. Se conservaron los resultados más cercanos.",
+        "N counts contour levels. Tk is the Tikhonov factor. Δ is peak field error. Only verified molds qualify.": "N indica niveles de contorno. Tk es el factor de Tikhonov. Δ es el error máximo del campo. Solo se aceptan moldes verificados.",
+        "Finish with best": "Finalizar con el mejor",
+        "Finishing the current candidate…": "Terminando el candidato actual…",
         "Inspect layer": "Inspeccionar capa",
         "Gap: {value:.2f} mm": "Separación: {value:.2f} mm",
         "{axis} groove: {h:g} × {w:g} mm (radial × tangential). Wire Ø {wire:g} mm, bare Ø {bare:g} mm.": "Surco de {axis}: {h:g} × {w:g} mm (radial × tangencial). Cable Ø {wire:g} mm, conductor desnudo Ø {bare:g} mm.",

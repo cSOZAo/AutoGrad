@@ -857,6 +857,18 @@ def retain_connected_former(solid, cfg):
     return parts[carriers[0]], removed
 
 
+def remove_carving_debris(solid):
+    """Discard sub-0.1 mm cube volume in total, in the pre-export metre frame."""
+    parts = sorted(solid.decompose(), key=lambda part: part.volume(), reverse=True)
+    if len(parts) < 2:
+        return solid
+    debris = sum(abs(part.volume()) for part in parts[1:])
+    if debris <= (0.0001 ** 3) and debris < parts[0].volume() * 1e-6:
+        print(f"  Removed {len(parts)-1} detached carving fragments ({debris*1e9:.6g} mm³).")
+        return parts[0]
+    return solid
+
+
 def run_shell(
     cfg: Config,
     wire_with_leads_stl: str | None = None,
@@ -864,6 +876,7 @@ def run_shell(
     align_wire_stl: str | None = None,
     leads_wire_stl: str | None = None,
     output_dir: str | None = None,
+    clean_custom_halves: bool = False,
 ) -> tuple[str, list[str]]:
     """
     Carve Fusion 360 shell halves using the wire-with-leads STL.
@@ -1194,6 +1207,8 @@ def run_shell(
 
     out_paths = []
     for label, result_manifold in results:
+        if clean_custom_halves and not auto_mode:
+            result_manifold = remove_carving_debris(result_manifold)
         result_tm = trimesh_from_manifold(result_manifold)
         if export_mm:
             result_tm.vertices *= 1000.0

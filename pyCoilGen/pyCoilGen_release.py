@@ -60,7 +60,7 @@ from .sub_functions.export_data import export_data, check_exporter_help
 log = logging.getLogger(__name__)
 
 
-def pyCoilGen(log, input_args=None, *, continuous_cache=None):
+def pyCoilGen(log, input_args=None, *, continuous_cache=None, max_routing_retries=None):
     # Create optimized coil finished coil layout
     # Author: Philipp Amrein, University Freiburg, Medical Center, Radiology, Medical Physics
     # 5.10.2021
@@ -372,6 +372,7 @@ def pyCoilGen(log, input_args=None, *, continuous_cache=None):
                 interconnect_within_groups, interconnect_among_groups,
                 shift_return_paths, generate_cylindrical_pcb_print,
                 lambda parts, args: create_sweep_along_surface(parts, args, validation_only=True)),
+                max_retries=max_routing_retries,
                 finalize=lambda parts, args: create_sweep_along_surface(parts, args, prepared=True))
             solution.coil_parts = coil_parts
             save_return_path_traces(coil_parts, input_args, stage='recovered')

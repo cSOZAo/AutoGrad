@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from itertools import product
 import json
 from time import perf_counter
@@ -50,12 +50,18 @@ class Request:
     b0: str = "+y"
     max_error_pct: float | None = 5
     min_r2: float | None = None
-    profile: BuildProfile = field(default_factory=BuildProfile)
+
     keys: bool = True
     markers: bool = True
     fasthenry: bool = False
     output_language: str = "en"
     custom_shell_halves: tuple[str, str] | None = None
+
+    @property
+    def profile(self):
+        # The conductor radius is a geometric floor. Tighter-than-preferred
+        # bends and thin webs affect ranking independently of physical contact.
+        return BuildProfile(0, 0, 0, self.wire_mm / 2)
 
     @classmethod
     def from_dict(cls, data):
@@ -63,7 +69,7 @@ class Request:
         if values.get("min_r2") is not None:
             values.setdefault("max_error_pct", None)
         values["layers"] = [Layer(**layer) for layer in values["layers"]]
-        values["profile"] = BuildProfile(**values.get("profile", {}))
+        values.pop("profile", None)  # Legacy fabrication settings were manual.
         return cls(**values)
 
     def configurations(self):
@@ -187,32 +193,30 @@ def _screen(base, factor, levels, root, cache):
     return row
 
 
-def _promote(rows, limit):
-    if not rows:
-        return []
-    orders = [
-        sorted(rows, key=lambda r: (r.get("estimated_shortfall_mm", 0), -abs(r["slope"]))),
-        sorted(rows, key=lambda r: -abs(r["slope"])),
-        sorted(rows, key=lambda r: r["error"]),
-        sorted(rows, key=lambda r: (-r.get("estimated_pitch_mm", 0), r["levels"])),
-    ]
-    chosen = []
-    for group in zip(*orders):
-        for row in group:
-            if row not in chosen:
-                chosen.append(row)
-                if len(chosen) == limit:
-                    return chosen
-    return chosen
-
-
 def _finalist(cfg, row, req):
     wire = row["wire"]
     validate_design_state(wire, cfg)
     final, _, _ = run_leads(cfg, input_stl=wire, min_bend_m=req.profile.bend_radius_mm / 1000)
     path, axis, b0 = load_final_current_path(final, wire_stl=wire)
     with np.load(current_path_path(final), allow_pickle=False) as saved:
-        check = manufacturing_report(cfg, req.profile, path, saved["groove_rings"])
+        check = manufacturing_report(cfg, req.profile, path, saved["groove_rings"], advisory_web=True)
+    # Dimensionless winding preferences saturate once clearances are generous.
+    # A conservative web bound alone cannot establish actual interference.
+    d = req.wire_mm
+    check["winding_margin"] = (
+        sum(
+            (
+                min(
+                    1,
+                    max(0, check["same_layer_gap_lower_bound_mm"]) / max(0.1 * d, req.groove_width_mm - d),
+                ),
+                min(1, max(0, check["wire_gap_lower_bound_mm"]) / (0.1 * d)),
+                min(1, max(0, check["groove_wall_lower_bound_mm"]) / (0.1 * d)),
+                min(1, (check["bend_radius_mm"] or float("inf")) / (1.5 * d)),
+            )
+        )
+        / 4
+    )
     row["manufacturing"] = check
     if not check["passed"]:
         row.update(status="manufacturing_rejected", reason=" ".join(check["problems"]))
@@ -226,6 +230,7 @@ def _finalist(cfg, row, req):
         max_error_pct=req.max_error_pct,
     )
     row["field"] = report
+    row["final"] = final
     if report["status"] != "passed":
         score = report["passes"][-1]
         threshold = (
@@ -264,6 +269,7 @@ def ranked(rows):
         winner = min(
             tied,
             key=lambda r: (
+                -r["manufacturing"].get("winding_margin", 0),
                 -r["manufacturing"]["same_layer_gap_lower_bound_mm"],
                 r["field"]["passes"][-1]["peak_error_pct"],
                 r["power_per_gradient_squared"],
@@ -283,6 +289,9 @@ def _candidate_config(base, row):
 
 
 def _alternative_routing(cfg, variant):
+    if variant in ("offset_low", "offset_high"):
+        cfg.winding.pot_offset_factor = 0.25 if variant == "offset_low" else 0.75
+        return
     if variant == "bend":
         cfg.winding.cut_width = 4 * cfg.wire.conductor_width
         cfg.winding.smooth_factor = 5
@@ -302,7 +311,9 @@ def _alternative_routing(cfg, variant):
 def _mold(base, row):
     cfg = _candidate_config(base, row)
     final = evaluate_final_conductor(cfg, row["wire"], row["final"], cfg.output_dir)
-    _, molds = run_shell(cfg, wire_with_leads_stl=row["final"], output_dir=cfg.output_dir)
+    _, molds = run_shell(
+        cfg, wire_with_leads_stl=row["final"], output_dir=cfg.output_dir, clean_custom_halves=True
+    )
     if not molds or not all(Path(p).is_file() for p in molds):
         raise RuntimeError("Missing mold export")
     moves = organize_outputs(cfg.output_dir, language=cfg.output_language)
@@ -315,162 +326,217 @@ def _mold(base, row):
     row["status"] = "mold_verified"
 
 
-def _search(base, req, axis_root, rows, record, shortlist_size):
-    factors = sorted({1.0, 100.0, base.tikhonov_factor, 20000.0, 1e6 if base.gradient_axis == "z" else 1e5})
+def _field_loss(row, req):
+    score = row["field"]["passes"][-1]
+    return 1 - score["volume_r2"] if req.min_r2 is not None else score["peak_error_pct"]
+
+
+def _refine_factor(parent, observations, req, cycle):
+    """Fit a local parabola in log regularization only across a measured valley."""
+    x = np.log10(parent["factor"])
+    points = [
+        (np.log10(r["factor"]), _field_loss(r, req))
+        for r in observations
+        if "field" in r
+        and abs(r["levels"] / parent["levels"] - 1) <= 0.25
+        and r.get("alternative_routing") == parent.get("alternative_routing")
+    ]
+    left = max((p for p in points if p[0] < x), default=None)
+    right = min((p for p in points if p[0] > x), default=None)
+    failed = parent["status"] in ("field_failed", "field_unresolved")
+    if failed and left and right:
+        y = _field_loss(parent, req)
+        if y < min(left[1], right[1]):
+            a, b, _ = np.polyfit([left[0] - x, 0, right[0] - x], [left[1], y, right[1]], 2)
+            delta = -b / (2 * a)
+            if abs(delta) > 0.01:
+                return 10 ** (x + delta)
+    # Bracket the best point from both sides, halving observed intervals.
+    direction = -1 if (cycle % 2 == 0) == failed else 1
+    neighbor = left if direction < 0 else right
+    if neighbor and abs(neighbor[0] - x) > 0.02:
+        return 10 ** ((neighbor[0] + x) / 2)
+    return 10 ** (x + direction * 0.7 / (1 + cycle // 2))
+
+
+def _proposals(cfg, req, leaders):
+    """Interleave local improvement with broad, non-repeating log-scale exploration."""
+    length = cfg.cylinder.height * cfg.cylinder.mesh_length_factor * 1000
+    radius = cfg.cylinder_design_radius * 1000
+    pitch = max(req.groove_width_mm, req.wire_mm)
+    # Two axial halves share the winding length. Reserve room for return paths
+    # and use the smaller of the axial and circumferential packing estimates.
+    capacity = max(4, int(min(length / 2, np.pi * radius) / pitch))
+    center = max(4, round(capacity * 0.42))
+    step = 2 if cfg.gradient_axis == "z" else 1
+    capacity -= capacity % step
+
+    def count(n):
+        return max(4, min(capacity, round(n / step) * step))
+
+    # Start at practical densities, then calibrate against the solved current density.
+    seeds = [(100, 1), (30, 0.86), (500, 1.15)]
+    if max(cfg.target.rx, cfg.target.ry) / cfg.shell_inner_radius < 0.75:
+        seeds = [(cfg.tikhonov_factor, 1), (100, 0.92), (20000, 1.15)]
     seen = set()
-
-    def trial(factor, levels, cache, *, alternate=False):
-        key = float(factor), int(levels), alternate
-        if key in seen:
-            return None
-        seen.add(key)
-        start = perf_counter()
-        folder = axis_root / f"candidate-{len(seen):03}"
-        print(f"{base.axis_label} candidate {len(seen)}: Tikhonov={factor:g}, levels={levels}", flush=True)
-        try:
-            settings = deepcopy(base)
-            if alternate:
-                _alternative_routing(settings, alternate)
-            row = _screen(settings, factor, levels, folder, cache)
-            row["alternative_routing"] = alternate
-            if row.get("coil_turn_gap_mm") is not None:
-                bend = row["coil_bend_radius_mm"]
-                row["estimated_shortfall_mm"] = max(
-                    0.0,
-                    req.profile.turn_gap_mm - row["coil_turn_gap_mm"],
-                    req.profile.bend_radius_mm - bend if bend is not None else 0.0,
-                )
-        except (ValueError, RuntimeError, IndexError, FloatingPointError) as exc:
-            row = dict(
-                status="screen_error", factor=key[0], levels=key[1], directory=str(folder), reason=str(exc)
+    index = 0
+    while True:
+        if index < len(seeds):
+            factor, scale = seeds[index]
+            n, route = count(center * scale), False
+        else:
+            phase = (index - len(seeds)) % 4
+            if leaders and phase < 3:
+                parent = leaders[0 if phase != 2 else min(1, len(leaders) - 1)]
+                factor, n = parent["factor"], parent["levels"]
+                route = parent.get("alternative_routing", False)
+                cycle = (index - len(seeds)) // 4
+                distance = 1 + (cycle // 2) % 3
+                if phase == 0:
+                    # Explore both sides of a contour boundary, retaining the solve.
+                    crowded = parent["status"] in (
+                        "manufacturing_rejected",
+                        "geometry_rejected",
+                        "mold_rejected",
+                        "mold_error",
+                    )
+                    direction = -1 if (cycle % 2 == 0) == crowded else 1
+                    n = count(n + direction * step * distance)
+                elif phase == 1:
+                    factor = _refine_factor(parent, leaders, req, cycle)
+                elif cycle % 2:
+                    # Hold the best solve and count fixed to isolate quantization effects.
+                    parent = leaders[0]
+                    factor, n = parent["factor"], parent["levels"]
+                    route = ("offset_low", "offset_high")[(cycle // 2) % 2]
+                else:
+                    measured = parent.get("estimated_pitch_mm", pitch)
+                    n = count(n * np.clip(0.9 * measured / pitch, 0.78, 1.25))
+                    route = (False, True, "bend")[cycle % 3]
+            else:
+                factor, n, route = 0, 0, False
+        index += 1
+        key = (round(float(factor), 8), n, route)
+        if n and key in seen and leaders:
+            # If the optimum remains in the same bracket, refine nearer the
+            # incumbent instead of repeatedly abandoning it for a distant trial.
+            top = leaders[0]
+            x = np.log10(top["factor"])
+            delta = (1 if index % 2 else -1) * 0.35 / (1 + index // 8)
+            key = (round(10 ** (x + delta), 8), top["levels"], top.get("alternative_routing", False))
+        if not n or key in seen or not 0.001 <= key[0] <= 1e7:
+            # Irrational increments sample the whole box without locking level count to factor.
+            factor = 10 ** (-1 + 6 * ((index * 0.61803398875) % 1))
+            fraction = (index * 0.41421356237) % 1
+            # Widen coverage after the initial campaign, including sparse escape
+            # routes for crowded coils and higher densities for generous spacing.
+            n = count(
+                4 + (capacity - 4) * fraction
+                if index > 24 and index % 3 == 0
+                else center * (0.76 + 0.54 * fraction)
             )
-        row["screen_seconds"] = perf_counter() - start
-        rows.append(row)
-        record()
-        return row
+            if step == 2 and index > 24 and index % 5 == 0:
+                n = max(5, n - 1) if capacity >= 6 else n
+            route = (False, False, True, "bend")[index // 4 % 4]
+            key = (round(factor, 8), n, route)
+        if key not in seen:
+            if len(seen) >= 4096:
+                seen = {(r["factor"], r["levels"], r.get("alternative_routing", False)) for r in leaders}
+            seen.add(key)
+            yield key
 
-    for factor in factors:
-        cache = {}
-        seed = trial(factor, base.num_levels, cache)
-        pitch = (seed or {}).get("estimated_pitch_mm")
-        wanted = max(
-            req.wire_mm + req.profile.turn_gap_mm, req.groove_width_mm + req.profile.groove_wall_mm
+
+def _shortlist(rows, req):
+    passed = [r for r in rows if r["status"] == "mold_verified"]
+
+    def distance(row):
+        if "field" in row:
+            limit = 1 - req.min_r2 if req.min_r2 is not None else req.max_error_pct
+            miss = _field_loss(row, req) - limit
+            score = row["field"]["passes"][-1]
+            return (0, max(0, miss), -abs(score.get("slope_mT_per_m_per_A", 0)))
+        return (
+            1,
+            row.get("manufacturing", {}).get("max_shortfall_mm", float("inf")),
+            row.get("error", float("inf")),
         )
-        knee = int(np.clip(base.num_levels * pitch / wanted, 6, 24)) if pitch else 16
-        levels = list(dict.fromkeys([6, knee, (6 + knee) // 2, 9, 20]))
-        for level in [n for n in levels if n != base.num_levels][:3]:
-            trial(factor, level, cache)
-    cache.clear()
-    valid = [r for r in rows if r["status"] == "screened"]
-    if len(valid) < 3:
-        for factor in (base.tikhonov_factor, 100.0, 20000.0):
-            cache = {}
-            for count in (6, 9):
-                trial(factor, count, cache, alternate=True)
-    valid = [r for r in rows if r["status"] == "screened"]
-    seeds = _promote(valid, 2) or sorted(rows, key=lambda r: r["levels"])[:2]
-    refinements = {}
-    for r in seeds:
-        idx = factors.index(r["factor"])
-        for f, n in (
-            (r["factor"], r["levels"] - 1),
-            (r["factor"], r["levels"] + 1),
-            (np.sqrt(r["factor"] * factors[idx - 1]) if idx else r["factor"] / 3, r["levels"]),
-            (
-                np.sqrt(r["factor"] * factors[idx + 1]) if idx + 1 < len(factors) else r["factor"] * 3,
-                r["levels"],
-            ),
-        ):
-            refinements.setdefault((float(f), r.get("alternative_routing", False)), []).append(max(2, n))
-    for (factor, alternate), counts in refinements.items():
-        cache = {}
-        for n in counts:
-            trial(factor, n, cache, alternate=alternate)
-    cache.clear()
-    candidates = _promote([r for r in rows if r["status"] == "screened"], len(rows))
-    verified = []
 
-    def verify(row):
-        cfg = _candidate_config(base, row)
-        try:
-            _finalist(cfg, row, req)
-        except (ValueError, RuntimeError, IndexError, FloatingPointError) as exc:
-            row.update(status="finalist_error", reason=str(exc))
+    misses = [r for r in rows if r["status"] != "mold_verified"]
+    return (list(ranked(passed)) + sorted(misses, key=distance))[:5]
+
+
+def _discard(folder, axis_root):
+    import shutil
+
+    folder = Path(folder)
+    if (
+        axis_root.is_symlink()
+        or folder.is_symlink()
+        or folder.resolve().parent != axis_root.resolve()
+        or not folder.name.startswith("candidate-")
+        or not folder.name[10:].isdigit()
+    ):
+        raise ValueError("Refusing to remove a directory outside this search.")
+    if folder.exists():
+        shutil.rmtree(folder)
+
+
+def _search(base, req, axis_root, rows, record, stats):
+    cache = {}
+    previous = None
+    for index, (factor, levels, route) in enumerate(_proposals(base, req, rows), 1):
+        folder = axis_root / f"candidate-{index:06}"
+        row = dict(factor=factor, levels=levels, directory=str(folder), alternative_routing=route)
+        print(f"{base.axis_label} #{index} · Tikhonov={factor:.6g}, levels={levels}", flush=True)
+        if previous != (factor, route):
+            cache.clear()
+            previous = factor, route
+        # Record the one staging directory so forced GUI shutdown can remove it.
+        stats["working"] = folder.name
         record()
-        if row["status"] == "verified_field_and_winding":
-            verified.append(row)
-
-    for row in candidates[:8]:
-        verify(row)
-        if len(verified) >= 6:
-            break
-    if verified:
-        # Check the middle of a measured pass/fail bracket. Sparse turns can pass
-        # while a high-slope crowded design fails, leaving useful intermediate slopes.
-        passing = max(verified, key=lambda r: r["efficiency"])
-        above = [
-            r
-            for r in rows
-            if r["status"] == "manufacturing_rejected" and r["levels"] > passing["levels"] + 1
-        ]
-        if above:
-            upper = min(r["levels"] for r in above)
-            midpoint = (upper + passing["levels"]) // 2
-            for n in (midpoint, midpoint + 1):
-                variant = passing.get("alternative_routing", False)
-                candidate = next(
-                    (
-                        r
-                        for r in rows
-                        if r["factor"] == passing["factor"]
-                        and r["levels"] == n
-                        and r.get("alternative_routing", False) == variant
-                    ),
-                    None,
-                )
-                if candidate is None:
-                    candidate = trial(passing["factor"], n, {}, alternate=variant)
-                if candidate is not None and candidate["status"] == "screened":
-                    verify(candidate)
-    if not verified and candidates:
-        # A valid pre-lead winding can fail after cutting, winding checks or field
-        # refinement. Try a second connection geometry on a few sparse candidates.
-        for factor in (base.tikhonov_factor, 100.0):
-            cache = {}
-            for n in (6, 9):
-                row = trial(factor, n, cache, alternate=True)
-                if row is not None and row["status"] == "screened":
-                    verify(row)
-    if not verified and any(r.get("manufacturing") for r in rows):
-        cache = {}
-        for n in (6, 9, 12):
-            row = trial(base.tikhonov_factor, n, cache, alternate="bend")
-            if row is not None and row["status"] == "screened":
-                verify(row)
-    selected = []
-
-    def try_molds(finalists):
-        for row in ranked(finalists):
-            try:
-                _mold(base, row)
-                selected.append(row)
-            except AssemblyFeasibilityError as exc:
-                row.update(status="mold_rejected", reason=str(exc))
-            except (ValueError, RuntimeError) as exc:
-                row.update(status="mold_error", reason=str(exc))
-            record()
-            if len(selected) >= shortlist_size:
-                break
-
-    try_molds(verified)
-    if verified and not selected:
-        # The finished STL can clip an otherwise valid cable at a bend.
-        # Promote up to three additional windings before exhausting the budget.
-        reserve = _promote([r for r in rows if r["status"] == "screened"], 3)
-        for row in reserve:
-            verify(row)
-        try_molds([r for r in reserve if r["status"] == "verified_field_and_winding"])
-    return selected
+        stage = "screen"
+        try:
+            cfg = _candidate_config(base, row)
+            row.update(_screen(cfg, factor, levels, folder, cache))
+            if row["status"] == "screened":
+                stage = "finalist"
+                stats["terminals"] += 1
+                _finalist(cfg, row, req)
+            if row["status"] == "verified_field_and_winding":
+                verified = [r for r in rows if r["status"] == "mold_verified"]
+                if len(verified) == 5 and row not in list(ranked(verified + [row]))[:5]:
+                    row["status"] = "outperformed"
+                else:
+                    stage = "mold"
+                    _mold(base, row)
+        except AssemblyFeasibilityError as exc:
+            row.update(status="mold_rejected", reason=str(exc))
+        except (
+            ValueError,
+            RuntimeError,
+            IndexError,
+            FloatingPointError,
+            ZeroDivisionError,
+            np.linalg.LinAlgError,
+        ) as exc:
+            row.update(status=stage + "_error", reason=str(exc))
+        except BaseException:
+            _discard(folder, axis_root)
+            raise
+        finally:
+            stats.pop("working", None)
+        stats["evaluated"] += 1
+        outcomes = stats.setdefault("outcomes", {})
+        outcomes[row["status"]] = outcomes.get(row["status"], 0) + 1
+        stats["last"] = dict(levels=levels, factor=factor, status=row["status"], reason=row.get("reason"))
+        pool = rows + [row]
+        rows[:] = _shortlist(pool, req)
+        record()
+        for discarded in pool:
+            if discarded not in rows:
+                _discard(discarded["directory"], axis_root)
+        print(row["status"], row.get("reason", ""), flush=True)
+        yield [r for r in rows if r["status"] == "mold_verified"]
 
 
 def _summary(report, root):
@@ -478,15 +544,30 @@ def _summary(report, root):
     lines = ["Diseño automático" if spanish else "Auto Design"]
     choices = report.get("selected", {})
     for axis, rows in report["axes"].items():
-        terminals = sum("manufacturing" in r or r["status"] == "finalist_error" for r in rows)
+        stats = report["stats"][axis]
+        total, terminals = stats["evaluated"], stats["terminals"]
         molds = sum(r["status"] == "mold_verified" for r in rows)
         counts = (
-            f"{len(rows)} candidatos, {terminals} evaluaciones con terminales, {molds} moldes verificados"
+            f"{total} candidatos, {terminals} evaluaciones con terminales, {molds} moldes verificados"
             if spanish
-            else f"{len(rows)} candidates, {terminals} terminal evaluations, {molds} verified molds"
+            else f"{total} candidates, {terminals} terminal evaluations, {molds} verified molds"
         )
         lines.append(f"G{axis.upper()} · {counts}")
         selected = next((r for r in rows if axis in choices and r["directory"] == choices[axis]), None)
+        for rank, row in enumerate(rows, 1):
+            if "factor" not in row:
+                continue
+            details = ""
+            if "field" in row:
+                score = row["field"]["passes"][-1]
+                details = (
+                    f" · {score.get('slope_mT_per_m_per_A', 0):.4g} mT/m/A · "
+                    f"R² {score.get('volume_r2', 0):.6f} · {score['peak_error_pct']:.3f}%"
+                )
+            lines.append(
+                f"#{rank} · {Path(row['directory']).name} · Tk {row['factor']:.6g} · "
+                f"{row['levels']} levels · {row['status']}{details}"
+            )
         if selected:
             field = selected["field"]["passes"][-1]
             build = selected["manufacturing"]
@@ -536,6 +617,12 @@ def _summary(report, root):
             lines.append(
                 closest.get("reason") or ("Sin diseño verificado." if spanish else "No verified design.")
             )
+    if report.get("status") == "no_verified_design":
+        lines.append(
+            "Ningún diseño verificado. Se conservaron los resultados más cercanos."
+            if spanish
+            else "No verified design. Closest results kept."
+        )
     if report["assembly_attempts"] and not choices:
         lines.append(report["assembly_attempts"][-1]["reason"])
     if choices:
@@ -553,32 +640,80 @@ def _summary(report, root):
     return "\n".join(lines)
 
 
-def design(req, output_dir):
+def design(req, output_dir, *, max_trials=None, on_progress=None):
+    if max_trials is not None and max_trials < 1:
+        raise ValueError("max_trials must be positive")
     batch, configs = req.configurations()
     root = Path(output_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
-    if any(f.name not in (".job_status.json", ".job_status.json.tmp") for f in root.iterdir()):
+    if any(f.name not in (".job_status.json", ".job_status.json.tmp", ".finish") for f in root.iterdir()):
         raise FileExistsError(f"Auto Design requires a new study directory: {root}")
     manifest = root / "auto_design.json"
     # Reserve once. Concurrent or repeated launches cannot mix candidate directories.
     with manifest.open("x", encoding="utf8") as handle:
         json.dump({"status": "starting"}, handle)
     batch.output_dir = str(root)
-    report = dict(status="running", request=asdict(req), axes={}, assembly_attempts=[])
+    report = dict(status="running", request=asdict(req), axes={}, stats={}, assembly_attempts=[])
 
     start = perf_counter()
 
     def record():
         report["elapsed_seconds"] = perf_counter() - start
+        if len(configs) == 1:
+            board = report["axes"].get(configs[0].gradient_axis, [])
+            if board and board[0]["status"] == "mold_verified":
+                report["selected"] = {configs[0].gradient_axis: board[0]["directory"]}
         _save(manifest, report)
 
     try:
-        choices = []
+        searches = []
+        choices = [[] for cfg in configs]
         for cfg in configs:
             rows = report["axes"][cfg.gradient_axis] = []
-            choices.append(
-                _search(cfg, req, root / cfg.axis_label, rows, record, 3 if len(configs) > 1 else 1)
-            )
+            stats = report["stats"][cfg.gradient_axis] = dict(evaluated=0, terminals=0)
+            searches.append(_search(cfg, req, root / cfg.axis_label, rows, record, stats))
+        record()
+        try:
+            while not (root / ".finish").exists():
+                for i, search in enumerate(searches):
+                    choices[i] = next(search)
+                    axis = configs[i].gradient_axis
+                    board = report["axes"][axis]
+                    if on_progress:
+                        on_progress(
+                            axis,
+                            report["stats"][axis]["evaluated"],
+                            "leaders",
+                            [
+                                (
+                                    r["levels"],
+                                    r["factor"],
+                                    r["status"],
+                                    r.get("field", {}).get("passes", [{}])[-1],
+                                )
+                                for r in board
+                            ],
+                        )
+                    if choices[i]:
+                        best = choices[i][0]
+                        print(
+                            f"Best: {best['efficiency']:.5g} mT/m/A · {best['levels']} levels", flush=True
+                        )
+                    report["summary"] = _summary(report, root)
+                    (root / "Summary.txt").write_text(report["summary"] + "\n", encoding="utf8")
+                    record()
+                    if (root / ".finish").exists():
+                        break
+                if (
+                    max_trials is not None
+                    and report["stats"][configs[0].gradient_axis]["evaluated"] >= max_trials
+                ):
+                    break
+        except KeyboardInterrupt:
+            pass
+        choices = [
+            [row for row in rows if row["status"] == "mold_verified"] for rows in report["axes"].values()
+        ]
         # Prefer the strongest weakest axis. Preserve the individual shortlist order in ties.
         combinations = list(product(*choices))
         combinations.sort(key=lambda group: -min(r["efficiency"] for r in group) if len(group) > 1 else 0)
@@ -618,10 +753,16 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("request", type=Path, help="Auto Design request JSON saved by the GUI")
     parser.add_argument("--output-dir", required=True, type=Path, help="New study directory")
+    parser.add_argument("--max-trials", type=int, help="Optional per-axis limit for unattended comparisons")
     args = parser.parse_args(argv)
+    if args.max_trials is not None and args.max_trials < 1:
+        parser.error("--max-trials must be positive")
     try:
-        req = Request.from_dict(json.loads(args.request.read_text(encoding="utf8")))
-        report = design(req, args.output_dir)
+        data = json.loads(args.request.read_text(encoding="utf8"))
+        req = Request.from_dict(data.get("request", data))
+        report = design(
+            req, args.output_dir, **({"max_trials": args.max_trials} if args.max_trials else {})
+        )
     except (OSError, KeyError, TypeError, ValueError) as exc:
         parser.exit(2, f"Auto Design: {exc}\n")
     print(report["status"], report["summary"], sep="\n")
